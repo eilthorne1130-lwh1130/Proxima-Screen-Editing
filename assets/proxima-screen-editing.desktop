@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Proxima 截图编辑
+Name[en]=Proxima Screen Editing
+Comment=独立运行的截图编辑应用：原生莫奈取色、选区标注、裁剪、复制与保存
+Exec=Proxima-Screen-editing
+TryExec=Proxima-Screen-editing
+Icon=proxima-screen-editing
+Terminal=false
+Categories=Graphics;
+Keywords=screenshot;capture;annotate;crop;wayland;monet;
+StartupNotify=false

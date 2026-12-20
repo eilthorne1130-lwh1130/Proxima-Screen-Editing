@@ -1,0 +1,10 @@
+/target/
+/fuzz/target/
+**/*.rs.bk
+*.swp
+.DS_Store
+
+# 本地测试与调试产物，不发布到仓库
+/.e2e/
+/.probe/
+/.test-tools/

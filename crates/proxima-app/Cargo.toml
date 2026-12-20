@@ -1,0 +1,38 @@
+[package]
+name = "proxima-screen-editing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+default-run = "Proxima-Screen-editing"
+
+[[bin]]
+name = "Proxima-Screen-editing"
+path = "src/main.rs"
+
+[features]
+default = []
+# Embeds the QML test driver used by automated end-to-end checks.
+test-harness = []
+
+[dependencies]
+proxima-core = { path = "../proxima-core" }
+anyhow.workspace = true
+clap.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+ksni.workspace = true
+png.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+signal-hook.workspace = true
+thiserror.workspace = true
+time.workspace = true
+toml.workspace = true
+wait-timeout.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
