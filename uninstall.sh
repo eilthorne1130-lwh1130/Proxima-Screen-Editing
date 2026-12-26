@@ -26,14 +26,15 @@ usage() {
   cat <<'EOF'
 用法：./uninstall.sh [选项]
 
-停止运行中的后台，并卸载 Proxima-Screen-editing 的可执行文件、桌面入口和图标。
-用户配置、截图、桌面自启动文件与合成器配置不会被删除。
+停止运行中的后台，并卸载 Proxima-Screen-editing 的可执行文件、桌面入口、图标与 XDG 自启动入口。
+旧版在 Niri 配置中手动添加的 `spawn-at-startup "Proxima-Screen-editing" "watch"` 行也会被移除（先备份）。
+用户配置、截图、其他桌面自启动文件与其余合成器配置不会被删除。
 
 选项：
   --prefix DIR     安装前缀（默认：$HOME/.local，需与安装时一致；必须为绝对路径，支持 ~）
   --bindir DIR     可执行文件目录（默认：PREFIX/bin，必须为绝对路径）
   --datadir DIR    数据目录（默认：PREFIX/share，必须为绝对路径）
-  --destdir DIR    暂存根目录（必须为绝对路径；打包/测试用，不操作后台与桌面缓存；也支持环境变量 DESTDIR）
+  --destdir DIR    暂存根目录（必须为绝对路径；打包/测试用，不操作后台、桌面缓存与用户自启动入口；也支持环境变量 DESTDIR）
   -h, --help       显示本帮助
 
 示例：
@@ -185,6 +186,15 @@ done
 
 removal_files=("$install_binary" "$install_desktop" "$install_svg" "${icon_dest_files[@]}")
 
+autostart_file=""
+if [[ "$staged" -eq 0 ]]; then
+  if [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
+    autostart_file="$(strip_trailing "$XDG_CONFIG_HOME")/autostart/$APP_ID-watch.desktop"
+  elif [[ -n "${HOME:-}" ]]; then
+    autostart_file="${HOME%/}/.config/autostart/$APP_ID-watch.desktop"
+  fi
+fi
+
 # Exit codes of `Proxima-Screen-editing status`:
 #   0 = daemon running, 3 = daemon not running / socket absent, other = error.
 probe_status() {
@@ -229,7 +239,11 @@ stop_daemon() {
 # Refuse to stop the daemon if any existing install file cannot be removed.
 preflight_removal() {
   local path dir
-  for path in "${removal_files[@]}"; do
+  local -a paths=("${removal_files[@]}")
+  if [[ -n "$autostart_file" ]]; then
+    paths+=("$autostart_file")
+  fi
+  for path in "${paths[@]}"; do
     if [[ -e "$path" || -L "$path" ]]; then
       if [[ -d "$path" && ! -L "$path" ]]; then
         continue
@@ -287,6 +301,86 @@ for path in "${removal_files[@]}"; do
   remove_file "$path"
 done
 
+remove_autostart_entry() {
+  [[ -n "$autostart_file" ]] || return 0
+  if [[ ! -e "$autostart_file" && ! -L "$autostart_file" ]]; then
+    return 0
+  fi
+  if [[ -d "$autostart_file" && ! -L "$autostart_file" ]]; then
+    warn "跳过目录（不是本应用安装的自启动入口）：$autostart_file"
+    return 0
+  fi
+  if [[ -L "$autostart_file" ]]; then
+    warn "跳过符号链接自启动入口：$autostart_file"
+    return 0
+  fi
+  if ! grep -qE 'X-Proxima-Managed=true|Proxima-Screen-editing' "$autostart_file" 2>/dev/null; then
+    warn "保留无法确认归属的自启动入口：$autostart_file"
+    return 0
+  fi
+  rm -f -- "$autostart_file" || die "无法删除自启动入口：$autostart_file"
+  info "已删除：$autostart_file"
+  removed=$((removed + 1))
+}
+remove_autostart_entry
+
+niri_config_path() {
+  if [[ -n "${NIRI_CONFIG:-}" ]]; then
+    printf '%s\n' "$NIRI_CONFIG"
+  elif [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
+    printf '%s/niri/config.kdl\n' "${XDG_CONFIG_HOME%/}"
+  elif [[ -n "${HOME:-}" ]]; then
+    printf '%s/.config/niri/config.kdl\n' "${HOME%/}"
+  else
+    return 1
+  fi
+}
+
+# 移除旧版 README 让用户手动添加的 Niri 启动行；现在自启动由 XDG 入口托管。
+# 只匹配完整的一行，修改前备份。
+remove_legacy_niri_autostart() {
+  [[ "$staged" -eq 0 ]] || return 0
+  local cfg tmp backup pattern
+  cfg="$(niri_config_path)" || return 0
+  [[ -f "$cfg" ]] || return 0
+  pattern='^[[:space:]]*spawn-at-startup "Proxima-Screen-editing" "watch"[[:space:]]*$'
+  grep -qE "$pattern" "$cfg" 2>/dev/null || return 0
+  if [[ -L "$cfg" || ! -w "$cfg" ]]; then
+    warn "无法自动移除 Niri 配置中的旧 Proxima 自启动行（文件不可写或为符号链接）：$cfg；请手动删除"
+    return 1
+  fi
+  backup="${cfg}.bak-proxima-autostart-$(date +%Y%m%d-%H%M%S)"
+  cp -p -- "$cfg" "$backup" || return 1
+  tmp="$(mktemp "${cfg}.tmp.XXXXXX")" || return 1
+  if ! awk -v re="$pattern" '$0 !~ re' "$cfg" > "$tmp"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  if ! cat -- "$tmp" > "$cfg"; then
+    rm -f -- "$tmp"
+    cp -p -- "$backup" "$cfg" 2>/dev/null || true
+    return 1
+  fi
+  rm -f -- "$tmp"
+  info "已移除 Niri 配置中的旧 Proxima 自启动行（备份：$backup）"
+  return 0
+}
+
+# 只读检查：卸载后 Niri 配置里残留的 Proxima 引用会变成失效的快捷键/自启动项。
+warn_niri_references() {
+  [[ "$staged" -eq 0 ]] || return 0
+  local cfg matches line
+  cfg="$(niri_config_path)" || return 0
+  [[ -f "$cfg" && -r "$cfg" ]] || return 0
+  matches="$(grep -nF -- 'Proxima-Screen-editing' "$cfg" 2>/dev/null | grep -v -E '^[0-9]+:[[:space:]]*//' || true)"
+  [[ -n "$matches" ]] || return 0
+  warn "Niri 配置 $cfg 仍引用 Proxima-Screen-editing："
+  while IFS= read -r line; do
+    printf '  %s\n' "$line" >&2
+  done <<< "$matches"
+  warn "卸载后这些快捷键/启动项会启动失败；请把快捷键改为 Niri 原生动作（例如 Mod+Shift+S { screenshot; }），并删除其他含 Proxima-Screen-editing 的启动行；保存后 Niri 会自动重载配置。"
+}
+
 refresh_caches() {
   [[ "$staged" -eq 0 ]] || return 0
   local apps_dir="${datadir%/}/applications"
@@ -299,6 +393,10 @@ refresh_caches() {
   fi
 }
 refresh_caches
+if ! remove_legacy_niri_autostart; then
+  warn "未能自动清理 Niri 配置中的旧 Proxima 自启动行；请手动检查。"
+fi
+warn_niri_references
 
 if [[ "$removed" -eq 0 ]]; then
   info "未找到已安装的 $APP_NAME 文件（可能已卸载，或安装时使用了不同的前缀/目录）。"
@@ -308,4 +406,4 @@ fi
 if [[ "$missing" -gt 0 ]]; then
   info "另有 $missing 个安装文件本来就不存在。"
 fi
-info "已保留用户配置、截图、桌面自启动文件和合成器配置。"
+info "已保留用户配置、截图、其他桌面自启动文件和其余合成器配置。"

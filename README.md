@@ -41,16 +41,19 @@
 - 可执行文件：`~/.local/bin/Proxima-Screen-editing`
 - 桌面入口：`~/.local/share/applications/proxima-screen-editing.desktop`
 - 图标：`~/.local/share/icons/hicolor/`
+- XDG 自启动入口：`~/.config/autostart/proxima-screen-editing-watch.desktop`
 
-如果此前安装的后台正在运行，安装完成后会自动用新版本重启。桌面入口写的是可执行文件的绝对路径，登录会话的 `PATH` 里没有 `~/.local/bin` 时也能从应用菜单启动。
+脚本默认会在安装完成后启动后台（如果后台原本在运行，则用新版本重启），并安装 XDG 自启动入口，下次登录也会自动启动。桌面入口写的是可执行文件的绝对路径，登录会话的 `PATH` 里没有 `~/.local/bin` 时也能从应用菜单启动。
 
 ### 2. 启动后台
+
+通常不需要手动执行：`./install.sh` 已在安装完成后启动后台，并安装了登录自启动入口。如果使用了 `--no-restart`、`sudo` 安装，或后台被手动退出，可执行：
 
 ```sh
 Proxima-Screen-editing watch
 ```
 
-后台启动后会注册系统托盘并开始监听截图目录。希望登录后自动启动，可参考下面的「开机自启动」把命令加入 Niri 或其他桌面环境。
+后台运行后会注册系统托盘并开始监听截图目录。
 
 ### 3. 截图后直接编辑
 
@@ -157,31 +160,43 @@ ui_command = "qs"
 
 ## 开机自启动
 
+`./install.sh` 默认会为当前登录用户安装 XDG 自启动入口：
+
+- 路径：`${XDG_CONFIG_HOME:-$HOME/.config}/autostart/proxima-screen-editing-watch.desktop`
+- `Exec` 写入可执行文件的绝对路径并带上 `watch` 参数，不依赖登录会话的 `PATH`
+- Niri 26.04 的 systemd 会话会启动 `xdg-desktop-autostart.target`（`niri.service` 已声明 `Wants=`），因此 Niri 下同样生效，无需在 `config.kdl` 中写 `spawn-at-startup`
+
+使用 `./install.sh --no-autostart` 可以跳过安装；`--destdir` 暂存安装和 `sudo` 安装不会写入当前用户的自启动目录。
+
+如果旧版配置里仍有手动添加的 `spawn-at-startup "Proxima-Screen-editing" "watch"`，`install.sh` 会在安装自启动入口后移除该行（先备份为 `config.kdl.bak-proxima-autostart-*`），避免重复启动。
+
 ### Niri
 
-在 `~/.config/niri/config.kdl` 加入：
+截图快捷键保持使用 Niri 自己的截图功能（或你自己的截图命令），不要绑定到 Proxima。例如 Niri 26.04 的内置截图 UI：
 
 ```kdl
-spawn-at-startup "Proxima-Screen-editing" "watch"
-
-// 可选：让某个快捷键直接调用抓屏，而不是等待截图落盘
-// Mod+Shift+S { spawn "Proxima-Screen-editing" "capture"; }
+Mod+Shift+S { screenshot; }
 ```
 
-Niri 默认把截图保存到 `~/Pictures/Screenshots`，不需要修改截图快捷键。安装和卸载脚本不会自动修改 Niri 配置。
+截图会按 Niri 的 `screenshot-path` 保存（默认在 `~/Pictures/Screenshots`，与 Proxima 默认的 `screenshot_dir` 一致）；后台检测到新 PNG 后会自动打开编辑器。`capture` 仅作诊断/备用，不要绑定到快捷键，否则卸载 Proxima 后该快捷键会失效。
+
+安装/卸载脚本只会在迁移旧自启动方式时移除精确匹配的 `spawn-at-startup "Proxima-Screen-editing" "watch"` 行，不会改动其他 Niri 配置。如果曾把快捷键绑定到 `Proxima-Screen-editing`，请改回 `screenshot;`（或你自己的截图命令）；`uninstall.sh` 发现残留引用时会打印行号和修复建议。
 
 ### 其他桌面环境
 
-创建 `~/.config/autostart/proxima-screen-editing-watch.desktop`：
+`./install.sh` 默认安装的 XDG 自启动入口对支持 XDG Autostart 的桌面环境同样适用。若使用 `--no-autostart`、`sudo` 或打包安装，可手动创建 `${XDG_CONFIG_HOME:-$HOME/.config}/autostart/proxima-screen-editing-watch.desktop`：
 
 ```ini
 [Desktop Entry]
 Type=Application
 Name=Proxima 截图编辑后台
-Exec=Proxima-Screen-editing watch
+Exec="/home/你的用户名/.local/bin/Proxima-Screen-editing" watch
+TryExec=/home/你的用户名/.local/bin/Proxima-Screen-editing
 Terminal=false
 X-GNOME-Autostart-enabled=true
 ```
+
+`Exec` 请换成你机器上的绝对路径（这样即使 `~/.local/bin` 不在登录会话的 `PATH` 中也能启动）。
 
 ## 依赖
 
@@ -204,7 +219,8 @@ X-GNOME-Autostart-enabled=true
 - `--prefix DIR`：安装前缀，默认 `~/.local`；所有路径参数必须为绝对路径
 - `--binary FILE`：安装已编译的可执行文件，不调用 cargo
 - `--no-build`：不调用 cargo，使用 `target/release/Proxima-Screen-editing`
-- `--no-restart`：原后台在运行时，安装后不重新启动
+- `--no-autostart`：不安装 XDG 自启动入口（默认安装到用户配置目录，`--destdir` 与 `sudo` 安装会跳过）
+- `--no-restart`：安装完成后不自动启动或重新启动后台（原后台若在运行会先停止）
 - `--bindir` / `--datadir` / `--destdir`（或 `DESTDIR`）：自定义目录或用于打包暂存
 
 系统级安装建议先以当前用户构建，再安装构建产物：
@@ -217,10 +233,11 @@ sudo ./uninstall.sh --prefix /usr/local
 
 后台以登录用户身份运行，root 无法访问用户的 `$XDG_RUNTIME_DIR`；使用 sudo 安装或卸载前，请先由该用户执行 `Proxima-Screen-editing quit`，安装完成后再由该用户启动后台。
 
-`uninstall.sh` 只删除本应用安装的可执行文件、桌面入口和图标，不会删除用户配置、截图、桌面自启动文件、Niri 配置或任何 Quickshell 文件。如果无法确认后台已停止，卸载会中止并保留已安装文件。
+`uninstall.sh` 删除本应用安装的可执行文件、桌面入口、图标、XDG 自启动入口（`proxima-screen-editing-watch.desktop`）以及旧版精确匹配的 Niri `spawn-at-startup "Proxima-Screen-editing" "watch"` 行（先备份），不会删除用户配置、截图、其他桌面自启动文件或 Niri 的其余配置。如果 Niri 配置仍引用 `Proxima-Screen-editing`（例如把截图快捷键绑定到 `capture`），脚本会打印残留引用的行号和修复建议，但不会自动改写快捷键绑定。如果无法确认后台已停止，卸载会中止并保留已安装文件。
 
 ## 常见问题
 
+- **卸载后截图快捷键没反应？** 检查 `~/.config/niri/config.kdl` 是否仍把快捷键绑定到 `Proxima-Screen-editing`；改为 Niri 原生 `screenshot;`，保存后 Niri 会自动重载配置（旧的自启动行若为精确匹配会在安装/卸载时自动清理）。
 - **截图后没有自动弹出编辑器？** 用 `Proxima-Screen-editing status` 确认「截图目录监听」为已连接且路径正确；检查截图是否为可见 `.png` 且写入的是监听目录。仅复制到剪贴板的截图请用 `capture` 或托盘抓屏。
 - **没有托盘图标？** 桌面环境需要支持 StatusNotifierItem；没有托盘时仍可通过 `Proxima-Screen-editing capture` 抓屏和使用全部编辑功能。
 - **怎么更换截图目录？** 设置 `screenshot_dir`（也可用 `PROXIMA_SCREENSHOT_DIR`），保存新文件时使用的目录由 `save_dir` 控制。

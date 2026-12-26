@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Proxima 截图编辑后台
+Name[en]=Proxima Screen Editing Daemon
+Comment=监听截图目录并在新截图保存后打开编辑器
+Exec=Proxima-Screen-editing watch
+TryExec=Proxima-Screen-editing
+Icon=proxima-screen-editing
+Terminal=false
+StartupNotify=false
+X-GNOME-Autostart-enabled=true
+X-Proxima-Managed=true
